@@ -223,3 +223,32 @@ def test_seek_las(las_file_path):
 def test_seek_laz(laz_file_path, laz_backend):
     with laspy.open(laz_file_path, laz_backend=laz_backend) as reader:
         check_seeking_works(reader)
+
+
+def test_read_truncated_file_returns_complete_points(caplog):
+    # Regression test for #242: a file whose point data ends mid-point
+    # raised "ValueError: buffer size must be a multiple of element size".
+    with open(simple_las, "rb") as f:
+        data = f.read()
+    expected = laspy.read(simple_las)
+
+    truncated = io.BytesIO(data[:-5])
+    with caplog.at_level("ERROR", logger="laspy.lasreader"):
+        las = laspy.read(truncated)
+
+    assert len(las.points) == len(expected.points) - 1
+    assert np.all(las.x == expected.x[:-1])
+    assert any("Could only read" in rec.message for rec in caplog.records)
+
+
+def test_read_points_truncated_file_chunked():
+    # The same truncation must not break chunked reading either.
+    with open(simple_las, "rb") as f:
+        data = f.read()
+    expected = laspy.read(simple_las)
+
+    with laspy.open(io.BytesIO(data[:-5])) as reader:
+        chunks = list(reader.chunk_iterator(100))
+
+    total = sum(len(c) for c in chunks)
+    assert total == len(expected.points) - 1

@@ -118,9 +118,18 @@ class LasReader:
         else:
             n = min(n, points_left)
 
-        r = record.PackedPointRecord.from_buffer(
-            self.point_source.read_n_points(n), self.header.point_format
-        )
+        buffer = self.point_source.read_n_points(n)
+        point_size = self.header.point_format.size
+        remainder = len(buffer) % point_size
+        if remainder:
+            # The file is truncated (or its header overstates the point
+            # data): the trailing bytes cannot make a whole point.
+            # Drop them instead of letting from_buffer fail with
+            # "buffer size must be a multiple of element size";
+            # the short read below notifies the user.
+            buffer = buffer[: len(buffer) - remainder]
+
+        r = record.PackedPointRecord.from_buffer(buffer, self.header.point_format)
         if len(r) < n:
             logger.error(f"Could only read {len(r)} of the requested {n} points")
 
