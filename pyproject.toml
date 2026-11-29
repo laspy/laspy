@@ -38,7 +38,7 @@ dev = [
   "sphinx-rtd-theme",
 ]
 laszip = ["laszip >= 0.3.0, < 0.4.0"]
-lazrs = ["lazrs>=0.8.0, < 0.9.0"]
+lazrs = ["lazrs>=0.8.0, < 0.10.0"]
 pyproj = ["pyproj"]
 requests = ["requests"]
 
