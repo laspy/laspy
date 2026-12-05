@@ -7,6 +7,13 @@ import numpy as np
 import pytest
 
 import laspy
+from laspy.copc import (
+    CopcInfoVlr,
+    Entry,
+    HierarchyPage,
+    VoxelKey,
+    load_octree_for_query,
+)
 
 SIMPLE_COPC_FILE = Path(__file__).parent / "data" / "simple.copc.laz"
 
@@ -214,3 +221,63 @@ def test_copc_selective_decompression(backend):
         != fully_decompressed_points.point_source_id
     )
     assert np.any(partially_decompressed_points.Z != fully_decompressed_points.Z)
+
+
+def _copc_info() -> CopcInfoVlr:
+    info = CopcInfoVlr()
+    info.halfsize = 1.0
+    info.spacing = 0.1
+    return info
+
+
+def _entry_bytes(
+    level: int, x: int, y: int, z: int, offset: int, byte_size: int, point_count: int
+) -> bytes:
+    """Build the bytes of a hierarchy `Entry` as they are stored in a file"""
+    return VoxelKey.unpacker.pack(level, x, y, z) + Entry.unpacker.pack(
+        offset, byte_size, point_count
+    )
+
+
+def test_load_octree_with_cyclic_hierarchy_page_does_not_loop():
+    # The root entry says its info is in a child page, and that page
+    # contains the same entry again (point_count == -1, same offset):
+    # loading must fail instead of looping forever.
+    page_offset = 32
+    cyclic_page = _entry_bytes(0, 0, 0, 0, page_offset, 32, -1)
+
+    source = io.BytesIO(b"\x00" * page_offset + cyclic_page)
+    root_page = HierarchyPage.from_bytes(cyclic_page)
+
+    with pytest.raises(laspy.errors.LaspyException):
+        load_octree_for_query(source, _copc_info(), root_page)
+
+
+def test_load_octree_with_entry_pointing_outside_of_file_does_not_loop():
+    # A point_count == -1 entry whose offset read yields less data than
+    # a full page (here: past the end of the file) parses an empty page
+    # and can never make progress: loading must fail instead of
+    # looping forever.
+    dangling_entry = _entry_bytes(0, 0, 0, 0, 10_000, 32, -1)
+
+    source = io.BytesIO(b"\x00" * 100)
+    root_page = HierarchyPage.from_bytes(dangling_entry)
+
+    with pytest.raises(laspy.errors.LaspyException):
+        load_octree_for_query(source, _copc_info(), root_page)
+
+
+def test_load_octree_still_follows_valid_page_chains():
+    # A chain of distinct pages (root entry -> page at offset 32 ->
+    # page at offset 64 -> entry with point_count == 0) is valid and
+    # must still be loaded.
+    root_entry = _entry_bytes(0, 0, 0, 0, 32, 32, -1)
+    second_page_entry = _entry_bytes(0, 0, 0, 0, 64, 32, -1)
+    leaf_entry = _entry_bytes(0, 0, 0, 0, 0, 0, 0)
+
+    source = io.BytesIO(b"\x00" * 32 + second_page_entry + leaf_entry)
+    root_page = HierarchyPage.from_bytes(root_entry)
+
+    nodes = load_octree_for_query(source, _copc_info(), root_page)
+    assert len(nodes) == 1
+    assert nodes[0].point_count == 0

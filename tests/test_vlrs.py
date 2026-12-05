@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 import laspy
+from laspy.vlrs.vlrlist import VLRList
 from tests import test_common
 
 
@@ -72,3 +73,49 @@ def test_cannot_write_vlrs_with_more_than_uint16_max_bytes():
     with pytest.raises(ValueError):
         with io.BytesIO() as output:
             las.write(output)
+
+
+def _vlr_header(user_id: bytes, record_id: int, description: bytes, data: bytes):
+    """Build the bytes of a (non extended) VLR as they are stored in a file"""
+    header = bytearray()
+    header += b"\x00\x00"  # reserved
+    header += user_id.ljust(16, b"\x00")
+    header += record_id.to_bytes(2, byteorder="little", signed=False)
+    header += len(data).to_bytes(2, byteorder="little", signed=False)
+    header += description.ljust(32, b"\x00")
+    return bytes(header) + data
+
+
+def test_read_from_stops_when_stream_is_exhausted():
+    # A corrupted/malicious file can claim a huge number of VLRs in its
+    # header (or EVLR header) while the stream holds none: reading must
+    # fail instead of appending empty VLRs until memory is exhausted.
+    stream = io.BytesIO(b"")
+    with pytest.raises(laspy.errors.LaspyException):
+        VLRList.read_from(stream, num_to_read=100_000_000)
+
+
+def test_read_from_stops_on_truncated_vlr():
+    # 40 bytes is less than one VLR header (54 bytes)
+    stream = io.BytesIO(b"\x00" * 40)
+    with pytest.raises(laspy.errors.LaspyException):
+        VLRList.read_from(stream, num_to_read=2)
+
+
+def test_read_from_stops_on_truncated_evlr():
+    stream = io.BytesIO(b"\x00" * 40)
+    with pytest.raises(laspy.errors.LaspyException):
+        VLRList.read_from(stream, num_to_read=2, extended=True)
+
+
+def test_read_from_valid_vlr_still_works():
+    data = b"\x01\x02\x03\x04"
+    stream = io.BytesIO(
+        _vlr_header(b"LASPY_TEST", 42, b"A valid VLR", data)
+    )
+    vlrs = VLRList.read_from(stream, num_to_read=1)
+    assert len(vlrs) == 1
+    assert vlrs[0].user_id == "LASPY_TEST"
+    assert vlrs[0].record_id == 42
+    assert vlrs[0].description == "A valid VLR"
+    assert vlrs[0].record_data == data
