@@ -379,6 +379,9 @@ def load_octree_for_query(
 
     satisfying_nodes = []
     nodes_to_load: List[OctreeNode] = [root_node]
+    # (key, page offset) pairs already loaded, used to detect
+    # (and stop on) cycles in a malformed hierarchy
+    loaded_pages = set()
     while nodes_to_load:
         current_node = nodes_to_load.pop()
         current_node.bounds = current_node.key.bounds(root_bounds)
@@ -400,6 +403,17 @@ def load_octree_for_query(
 
         # get the info of the node
         if entry.point_count == -1:
+            if (current_node.key, entry.offset) in loaded_pages:
+                # Either the page references itself (or one of its
+                # ancestors), or it does not actually contain the entry
+                # for this key: loading it again cannot make progress,
+                # so this hierarchy is invalid.
+                raise LaspyException(
+                    "Invalid COPC hierarchy: the hierarchy page at "
+                    f"offset {entry.offset} was already loaded, "
+                    "the hierarchy is cyclic"
+                )
+            loaded_pages.add((current_node.key, entry.offset))
             source.seek(entry.offset)
             page_bytes = source.read(entry.byte_size)
             page = HierarchyPage.from_bytes(page_bytes)

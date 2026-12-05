@@ -3,6 +3,7 @@ from typing import BinaryIO, List
 
 import numpy as np
 
+from ..errors import LaspyException
 from ..utils import read_string, write_as_c_string
 from .known import IKnownVLR, vlr_factory
 from .vlr import VLR
@@ -154,7 +155,14 @@ class VLRList(list):
         """
         vlrlist = cls()
         for _ in range(num_to_read):
-            data_stream.read(RESERVED_LEN)
+            # Guard against a wrong `num_to_read` (corrupted or malicious
+            # file): if the stream is exhausted, reading further would
+            # produce empty VLRs (or never stop), so we stop here.
+            if len(data_stream.read(RESERVED_LEN)) != RESERVED_LEN:
+                raise LaspyException(
+                    f"Could not read the {num_to_read} VLRs expected: "
+                    f"the stream ended after {len(vlrlist)} VLR(s)"
+                )
             user_id = data_stream.read(USER_ID_LEN).split(b"\0")[0].decode()
             record_id = int.from_bytes(
                 data_stream.read(2), byteorder="little", signed=False
