@@ -25,7 +25,15 @@ def scale_dimension(array_dim, scale, offset):
 
 
 def unscale_dimension(array_dim, scale, offset):
-    return np.round((np.array(array_dim) - offset) / scale)
+    unscaled = np.round((np.array(array_dim) - offset) / scale)
+    # LAS stores coordinates as signed 32-bit integers (#400)
+    info = np.iinfo(np.int32)
+    if np.any((unscaled < info.min) | (unscaled > info.max)):
+        raise OverflowError(
+            "coordinates do not fit in the LAS 32-bit integer range "
+            f"[{info.min}, {info.max}] with scale {scale} and offset {offset}"
+        )
+    return unscaled
 
 
 class DimensionNameValidity(Enum):
@@ -453,9 +461,13 @@ class PackedPointRecord:
 
 
 def apply_new_scaling(record, scales: np.ndarray, offsets: np.ndarray) -> None:
-    record["X"] = unscale_dimension(np.asarray(record.x), scales[0], offsets[0])
-    record["Y"] = unscale_dimension(np.asarray(record.y), scales[1], offsets[1])
-    record["Z"] = unscale_dimension(np.asarray(record.z), scales[2], offsets[2])
+    # Compute all axes first so an overflow on one axis leaves the record unchanged
+    x = unscale_dimension(np.asarray(record.x), scales[0], offsets[0])
+    y = unscale_dimension(np.asarray(record.y), scales[1], offsets[1])
+    z = unscale_dimension(np.asarray(record.z), scales[2], offsets[2])
+    record["X"] = x
+    record["Y"] = y
+    record["Z"] = z
 
 
 class ScaleAwarePointRecord(PackedPointRecord):
