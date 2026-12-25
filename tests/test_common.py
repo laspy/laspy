@@ -357,6 +357,20 @@ def test_change_scaling():
     assert np.all(las.Z == [-2900, -2800, -2700, -2600])
 
 
+def test_change_scaling_overflow():
+    """Rescaling to raw values outside the int32 range must fail (#400)."""
+    las = laspy.create()
+    las.x = [500_000.0]
+    las.y = [5_000_000.0]
+    las.z = [200.0]
+
+    with pytest.raises(OverflowError):
+        las.change_scaling(scales=[0.001, 0.001, 0.001])
+
+    # the failed rescaling left the points and scales untouched
+    assert np.all(las.xyz == [[500_000.0, 5_000_000.0, 200.0]])
+
+
 def test_automatic_scale_change_on_write():
     """
     Test that when passing ScaleAwarePointRecord to the LasWriter
