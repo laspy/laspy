@@ -1,11 +1,13 @@
 import io
 from typing import BinaryIO, Iterable, Optional, Union
 
+import numpy as np
+
 from ._pointappender import IPointAppender
 from .compression import LazBackend
 from .errors import LaspyException
 from .header import LasHeader
-from .point.record import PackedPointRecord
+from .point.record import PackedPointRecord, ScaleAwarePointRecord
 from .vlrs.vlrlist import VLRList
 
 
@@ -65,6 +67,9 @@ class LasAppender:
         must have the same point format as the points
         already contained within the file.
 
+        Scale-aware points are rescaled to the file's scales and offsets.
+        Packed points must already use the file's scaling.
+
         :param points: The points to append
         """
         if points.point_format != self.header.point_format:
@@ -77,6 +82,23 @@ class LasAppender:
                     len(points), self.header.point_count, self.header.max_point_count()
                 )
             )
+
+        if isinstance(points, ScaleAwarePointRecord) and (
+            np.any(points.scales != self.header.scales)
+            or np.any(points.offsets != self.header.offsets)
+        ):
+            # Convert on a copy so even a failed conversion leaves the caller's
+            # points untouched. The scaled views check the integer bounds.
+            scaled = ScaleAwarePointRecord(
+                points.array.copy(),
+                points.point_format,
+                self.header.scales,
+                self.header.offsets,
+            )
+            scaled.x = points.x
+            scaled.y = points.y
+            scaled.z = points.z
+            points = scaled
 
         self.points_appender.append_points(points)
         self.header.grow(points)
