@@ -79,6 +79,55 @@ def append_self_and_check(las_path_fixture):
     return rlas
 
 
+@pytest.mark.parametrize("extension", ["las", "laz"])
+def test_append_points_with_different_scaling(tmp_path, extension):
+    if extension == "laz" and not laspy.LazBackend.Lazrs.is_available():
+        pytest.skip("Only Lazrs supports appending compressed points")
+
+    path = tmp_path / f"merged.{extension}"
+    original = LasData(LasHeader())
+    original.xyz = np.array([[1.0, 2.0, 3.0]])
+    original.write(path)
+
+    header = original.header.copy()
+    header.scales = np.array([0.1, 0.25, 0.5])
+    header.offsets = np.array([1000.0, -500.0, 30.0])
+    incoming = ScaleAwarePointRecord.zeros(2, header=header)
+    incoming.X = [1, 2]
+    incoming.Y = [3, -4]
+    incoming.Z = [-5, 6]
+    incoming.intensity = [7, 8]
+    before = incoming.array.copy()
+
+    with laspy.open(path, "a") as appender:
+        appender.append_points(incoming)
+
+    result = laspy.read(path)
+    expected = np.array([[1, 2, 3], [1000.1, -499.25, 27.5], [1000.2, -501, 33]])
+    np.testing.assert_allclose(result.xyz, expected)
+    np.testing.assert_allclose(result.header.mins, expected.min(axis=0))
+    np.testing.assert_allclose(result.header.maxs, expected.max(axis=0))
+    np.testing.assert_array_equal(result.intensity, [0, 7, 8])
+    np.testing.assert_array_equal(incoming.array, before)
+    np.testing.assert_array_equal(incoming.scales, header.scales)
+    np.testing.assert_array_equal(incoming.offsets, header.offsets)
+
+
+def test_append_out_of_range_points(tmp_path):
+    path = tmp_path / "merged.las"
+    original = LasData(LasHeader())
+    original.xyz = np.array([[1.0, 2.0, 3.0]])
+    original.write(path)
+    incoming = ScaleAwarePointRecord.zeros(1, header=original.header)
+    incoming.offsets[2] = 1e9
+
+    with laspy.open(path, "a") as appender:
+        with pytest.raises(OverflowError):
+            appender.append_points(incoming)
+
+    np.testing.assert_allclose(laspy.read(path).xyz, original.xyz)
+
+
 def test_trying_to_append_in_non_seekable_raises():
     with pytest.raises(TypeError):
         with open(simple_laz, mode="rb") as f:
