@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import laspy
@@ -72,3 +73,23 @@ def test_cannot_write_vlrs_with_more_than_uint16_max_bytes():
     with pytest.raises(ValueError):
         with io.BytesIO() as output:
             las.write(output)
+
+
+def test_type_of_extra_dims_keeps_no_data():
+    eb_vlr = laspy.vlrs.known.ExtraBytesVlr()
+    eb_vlr.extra_bytes_structs = [
+        laspy.vlrs.known.ExtraBytesStruct(
+            name=b"height", data_type=9, no_data=np.array([-9999.0])
+        ),
+        # Raw bytes: options is the byte count (9), whose bits would
+        # otherwise look like the no_data and scale flags.
+        laspy.vlrs.known.ExtraBytesStruct(name=b"raw_blob", data_type=(0, 9)),
+    ]
+
+    height, raw_blob = eb_vlr.type_of_extra_dims()
+
+    assert height.no_data is not None
+    assert height.no_data.tolist() == [-9999.0]
+    assert raw_blob.scales is None
+    assert raw_blob.offsets is None
+    assert raw_blob.no_data is None
