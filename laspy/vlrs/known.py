@@ -501,8 +501,14 @@ class ExtraBytesVlr(BaseKnownVLR):
         for eb_struct in self.extra_bytes_structs:
             num_elements = eb_struct.num_elements()
 
-            scales = eb_struct.scale
-            offsets = eb_struct.offset
+            if eb_struct.data_type == 0:
+                # Raw bytes: options holds the byte count, so its bits
+                # do not flag scale/offset/no_data values.
+                scales = offsets = no_data = None
+            else:
+                scales = eb_struct.scale
+                offsets = eb_struct.offset
+                no_data = eb_struct.no_data
 
             if scales is not None or offsets is not None:
                 # If one of scales or offsets is defined,
@@ -525,6 +531,7 @@ class ExtraBytesVlr(BaseKnownVLR):
                     description=eb_struct.description.rstrip(NULL_BYTE).decode(),
                     scales=scales,
                     offsets=offsets,
+                    no_data=no_data,
                 )
             )
         return dim_info_list
