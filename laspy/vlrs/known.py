@@ -416,29 +416,23 @@ class ExtraBytesStruct(ctypes.LittleEndianStructure):
         long_type = self._long_type()
         no_data = self.no_data
 
-        local_min = np.zeros(num_elements, dtype=long_type)
-        local_max = np.zeros(num_elements, dtype=long_type)
+        # Elements without any valid value keep the stored min / max
+        info = np.finfo if long_type == np.float64 else np.iinfo
+        local_min = np.full(num_elements, info(long_type).max, dtype=long_type)
+        local_max = np.full(num_elements, info(long_type).min, dtype=long_type)
 
         for i in range(num_elements):
+            sub_pts = pts if num_elements == 1 else pts[..., i]
+            raw_pts = sub_pts.array if isinstance(sub_pts, ScaledArrayView) else sub_pts
+
             if no_data is not None:
-                valid_indices = pts[..., i] != no_data[i]
-                if valid_indices.ndim == 0:
-                    return
-                sub_pts = pts[valid_indices, i]
-            else:
-                sub_pts = pts[..., i]
+                raw_pts = raw_pts[np.asarray(sub_pts != no_data[i])]
 
-            if self.min_is_relevant():
-                if isinstance(sub_pts, ScaledArrayView):
-                    local_min[i] = sub_pts.array.min()
-                else:
-                    local_min[i] = sub_pts.min()
+            if len(raw_pts) == 0:
+                continue
 
-            if self.max_is_relevant():
-                if isinstance(sub_pts, ScaledArrayView):
-                    local_max[i] = sub_pts.array.max()
-                else:
-                    local_max[i] = sub_pts.max()
+            local_min[i] = raw_pts.min()
+            local_max[i] = raw_pts.max()
 
         if self.min_is_relevant():
             raw_min = self._raw_min()
@@ -501,8 +495,14 @@ class ExtraBytesVlr(BaseKnownVLR):
         for eb_struct in self.extra_bytes_structs:
             num_elements = eb_struct.num_elements()
 
-            scales = eb_struct.scale
-            offsets = eb_struct.offset
+            if eb_struct.data_type == 0:
+                # Raw bytes: options holds the byte count, so its bits
+                # do not flag scale/offset/no_data values.
+                scales = offsets = no_data = None
+            else:
+                scales = eb_struct.scale
+                offsets = eb_struct.offset
+                no_data = eb_struct.no_data
 
             if scales is not None or offsets is not None:
                 # If one of scales or offsets is defined,
@@ -525,6 +525,7 @@ class ExtraBytesVlr(BaseKnownVLR):
                     description=eb_struct.description.rstrip(NULL_BYTE).decode(),
                     scales=scales,
                     offsets=offsets,
+                    no_data=no_data,
                 )
             )
         return dim_info_list

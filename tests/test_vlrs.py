@@ -1,6 +1,7 @@
 import io
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import laspy
@@ -72,3 +73,72 @@ def test_cannot_write_vlrs_with_more_than_uint16_max_bytes():
     with pytest.raises(ValueError):
         with io.BytesIO() as output:
             las.write(output)
+
+
+def test_type_of_extra_dims_keeps_no_data():
+    eb_vlr = laspy.vlrs.known.ExtraBytesVlr()
+    eb_vlr.extra_bytes_structs = [
+        laspy.vlrs.known.ExtraBytesStruct(
+            name=b"height", data_type=9, no_data=np.array([-9999.0])
+        ),
+        # Raw bytes: options is the byte count (9), whose bits would
+        # otherwise look like the no_data and scale flags.
+        laspy.vlrs.known.ExtraBytesStruct(name=b"raw_blob", data_type=(0, 9)),
+    ]
+
+    height, raw_blob = eb_vlr.type_of_extra_dims()
+
+    assert height.no_data is not None
+    assert height.no_data.tolist() == [-9999.0]
+    assert raw_blob.scales is None
+    assert raw_blob.offsets is None
+    assert raw_blob.no_data is None
+
+
+@pytest.mark.parametrize(
+    "dim_type, values, expected_min, expected_max",
+    [
+        ("f4", [1.0, -9999.0, 5.0, 3.0], [1.0], [5.0]),
+        (
+            "3f4",
+            [[1.0, 2.0, 3.0], [-9999.0] * 3, [4.0, 5.0, 6.0]],
+            [1.0, 2.0, 3.0],
+            [4.0, 5.0, 6.0],
+        ),
+    ],
+)
+def test_rewrite_extra_dim_with_no_data_in_chunks(dim_type, values, expected_min, expected_max):
+    """A chunk where every value is no_data must not break the writing."""
+    num_elements = len(expected_min)
+
+    header = laspy.LasHeader(point_format=6, version="1.4")
+    header.add_extra_dim(
+        laspy.ExtraBytesParams("height", dim_type, no_data=[-9999.0] * num_elements)
+    )
+
+    las = laspy.LasData(header)
+    las.x = np.arange(len(values), dtype=np.float64)
+    las["height"] = np.array(values)
+
+    source = io.BytesIO()
+    las.write(source)
+    source.seek(0)
+
+    output = io.BytesIO()
+    with laspy.open(source) as reader:
+        new_header = laspy.LasHeader(
+            point_format=reader.header.point_format, version="1.4"
+        )
+        with laspy.open(output, "w", header=new_header, closefd=False) as writer:
+            for chunk in reader.chunk_iterator(1):
+                writer.write_points(chunk)
+
+    output.seek(0)
+    result = laspy.read(output)
+
+    np.testing.assert_array_equal(result["height"], np.array(values))
+
+    struct = result.header.vlrs.get("ExtraBytesVlr")[0].extra_bytes_structs[0]
+    assert struct.no_data.tolist() == [-9999.0] * num_elements
+    assert struct.min.tolist() == expected_min
+    assert struct.max.tolist() == expected_max
