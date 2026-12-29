@@ -688,3 +688,17 @@ def really_remove(path, max_=1):
             max_ -= wait
             if max_ <= 0:
                 break
+
+
+@pytest.mark.parametrize("field", ["scales", "offsets"])
+def test_lasdata_rejects_mismatched_scaling(field):
+    header = laspy.LasHeader()
+    points = laspy.ScaleAwarePointRecord.zeros(1, header=header)
+    points.x = [1000.0]
+    other = header.copy()
+    getattr(other, field)[0] += 1
+
+    with pytest.raises(laspy.errors.LaspyException, match="scales or offsets"):
+        laspy.LasData(other, points=points)
+
+    assert laspy.LasData(header, points=points).x[0] == 1000.0
