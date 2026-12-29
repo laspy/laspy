@@ -49,6 +49,11 @@ class LasData:
             )
         if points.point_format != header.point_format:
             raise errors.LaspyException("Incompatible Point Formats")
+        if isinstance(points, record.ScaleAwarePointRecord) and (
+            not np.array_equal(header.scales, points.scales)
+            or not np.array_equal(header.offsets, points.offsets)
+        ):
+            raise errors.LaspyException("Incompatible point scales or offsets")
         if isinstance(points, record.PackedPointRecord):
             points = record.ScaleAwarePointRecord(
                 points.array,
@@ -57,9 +62,6 @@ class LasData:
                 offsets=header.offsets,
                 waveform_state=points._waveform_state,
             )
-        else:
-            assert np.all(header.scales, points.scales)
-            assert np.all(header.offsets, points.offsets)
         self.__dict__["_points"] = points
         self.points: record.ScaleAwarePointRecord
         self.header: LasHeader = header
